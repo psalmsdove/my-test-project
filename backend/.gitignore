@@ -1,0 +1,11 @@
+# Compiled binary
+todo-server
+todo-server.exe
+*.exe
+
+# Test coverage
+coverage.out
+coverage.html
+
+# Environment
+.env
