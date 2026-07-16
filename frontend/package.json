@@ -1,0 +1,30 @@
+{
+  "name": "todo-frontend",
+  "version": "1.0.0",
+  "description": "Vanilla HTML/CSS/JS frontend for the To-Do app",
+  "private": true,
+  "scripts": {
+    "serve": "npx serve . -l 3000",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage",
+    "build": "echo \"Static files - no build step required\" && exit 0",
+    "lint": "echo \"No linter configured for vanilla JS\" && exit 0"
+  },
+  "devDependencies": {
+    "@babel/preset-env": "^7.24.0",
+    "babel-jest": "^29.7.0",
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^29.7.0"
+  },
+  "jest": {
+    "testEnvironment": "jsdom",
+    "transform": {
+      "^.+\\.js$": "babel-jest"
+    },
+    "collectCoverageFrom": [
+      "app.js"
+    ],
+    "coverageDirectory": "coverage"
+  }
+}

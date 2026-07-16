@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Test coverage
+coverage/
+
+# Build output (none for static files, but ignore if generated)
+dist/
+
+# Environment files
+.env
+
+# Editor / OS files
+.DS_Store
+*.log

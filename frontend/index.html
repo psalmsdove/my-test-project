@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A clean, modern to-do application" />
+  <title>To-Do App</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- API base URL can be overridden by setting window.API_BASE_URL here
+       before app.js loads. Defaults to http://localhost:8080/api/todos -->
+  <script>
+    window.API_BASE_URL = window.API_BASE_URL || 'http://localhost:8080/api/todos';
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="app__header">
+      <h1 class="app__title">To-Do</h1>
+      <p class="app__subtitle">Stay organized. Get things done.</p>
+    </header>
+
+    <main class="app__main">
+      <!-- Create form -->
+      <form id="todo-form" class="todo-form" autocomplete="off">
+        <input
+          id="todo-input"
+          class="todo-form__input"
+          type="text"
+          placeholder="What needs to be done?"
+          maxlength="200"
+          aria-label="New to-do title"
+          required
+        />
+        <button type="submit" class="todo-form__btn" aria-label="Add to-do">Add</button>
+      </form>
+
+      <!-- Filters -->
+      <div class="filters" role="group" aria-label="Filter todos">
+        <button class="filters__btn filters__btn--active" data-filter="all">All</button>
+        <button class="filters__btn" data-filter="active">Active</button>
+        <button class="filters__btn" data-filter="completed">Completed</button>
+      </div>
+
+      <!-- Status messages -->
+      <div id="message" class="message" role="alert" aria-live="polite" hidden></div>
+
+      <!-- Loading indicator -->
+      <div id="loading" class="loading" hidden>
+        <span class="loading__spinner"></span>
+        <span>Loading...</span>
+      </div>
+
+      <!-- Todo list -->
+      <ul id="todo-list" class="todo-list" aria-label="Todo list"></ul>
+
+      <!-- Empty state -->
+      <div id="empty-state" class="empty-state" hidden>
+        <p class="empty-state__text">No todos here yet.</p>
+        <p class="empty-state__hint">Add one above to get started.</p>
+      </div>
+
+      <!-- Footer summary -->
+      <footer id="todo-footer" class="todo-footer" hidden>
+        <span id="todo-count" class="todo-footer__count"></span>
+        <button id="clear-completed" class="todo-footer__clear" type="button">Clear completed</button>
+      </footer>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
