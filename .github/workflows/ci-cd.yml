@@ -1,0 +1,324 @@
+# CI/CD Pipeline
+#
+# Flow: build -> sonar-scan -> sonar-qg-check -> deploy-to-jfrog -> verify-jfrog
+#
+# Stage order rationale (prevents resource waste and faulty code deployment):
+#   1. build         - Install deps, verify code compiles (fail fast)
+#   2. sonar-scan    - Run tests with coverage + SonarCloud analysis
+#   3. sonar-qg-check - Quality Gate check (BLOCK deploy if QG fails)
+#   4. deploy-to-jfrog - Docker build + push to JFrog (only if QG passes)
+#   5. verify-jfrog  - Verify artifact exists in JFrog
+#
+# AUTO-TRIGGERED on push to dev branch (no manual trigger needed).
+# Also supports manual workflow_dispatch trigger.
+#
+# CACHING: Go modules, node_modules, and Docker layers are cached for faster builds.
+#
+# NODE.JS: Uses Node.js 22 (LTS) in setup-node actions. Node.js 18 is unsupported
+# by newer SonarScanner versions.
+#
+# DEPRECATION FIXES:
+#   - FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true suppresses Node.js 20 deprecation warnings
+#   - Uses SonarSource/sonarcloud-github-action@master (NOT sonarqube-scan-action).
+#     The sonarqube-scan-action runs in Docker with bundled Node.js 18 which fails.
+#     Revert to sonarqube-scan-action when SonarSource fixes Docker/Node.js compat.
+#
+# Required GitHub Action secrets (add under Settings -> Secrets and variables -> Actions):
+#   SONAR_TOKEN           - SonarCloud authentication token
+#   JFROG_PASSWORD        - JFrog password / access token
+#   (GITHUB_TOKEN is auto-provided by GitHub Actions - no need to add it manually)
+#
+# Required GitHub Action variables (add under Settings -> Secrets and variables -> Actions -> Variables tab):
+#   JFROG_PLATFORM_URL    - JFrog platform base URL (e.g. https://<org>.jfrog.io)
+#   JFROG_DOCKER_REGISTRY - JFrog Docker registry hostname
+#   JFROG_USERNAME        - JFrog user account (email address)
+#   JFROG_PROJECT         - JFrog project key
+#   SONAR_PROJECT_KEY     - SonarCloud project key
+#
+# NOTE: Use vars.* for non-secret values (URL, registry, username, project)
+#       and secrets.* only for sensitive values (password, tokens).
+#
+# Placeholders left for PM Agent to fill:
+#   <JFROG_REPO_KEY>   - JFrog Docker repository key
+
+name: CI/CD Pipeline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+
+env:
+  JFROG_PLATFORM_URL: ${{ vars.JFROG_PLATFORM_URL }}
+  JF_DOCKER_REGISTRY: ${{ vars.JFROG_DOCKER_REGISTRY }}
+  JF_USER: ${{ vars.JFROG_USERNAME }}
+  JF_PASSWORD: ${{ secrets.JFROG_PASSWORD }}
+  JF_BUILD_NAME: my-test-project-build
+  JF_BUILD_NUMBER: ${{ github.run_number }}
+  JF_PROJECT: ${{ vars.JFROG_PROJECT }}
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ============================================================
+      # BACKEND BUILD (Go 1.25)
+      # ============================================================
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('backend/go.mod') }}
+          restore-keys: ${{ runner.os }}-go-
+
+      - name: Install backend dependencies
+        run: go mod download
+        working-directory: backend/
+
+      - name: Build backend
+        run: go build ./...
+        working-directory: backend/
+
+      # ============================================================
+      # FRONTEND BUILD (Node.js 22)
+      # ============================================================
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-node-
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend/
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: frontend/
+
+  sonar-scan:
+    needs:
+      - build
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ============================================================
+      # BACKEND TESTS WITH COVERAGE (Go)
+      # ============================================================
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('backend/go.mod') }}
+          restore-keys: ${{ runner.os }}-go-
+
+      - name: Install backend dependencies
+        run: go mod download
+        working-directory: backend/
+
+      - name: Run backend tests with coverage
+        run: go test ./... -v -coverprofile=coverage.out
+        working-directory: backend/
+
+      # ============================================================
+      # FRONTEND TESTS WITH COVERAGE (Jest)
+      # ============================================================
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-node-
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend/
+
+      - name: Run frontend tests with coverage
+        run: npm run test:coverage
+        working-directory: frontend/
+
+      # ============================================================
+      # SONARCLOUD SCAN
+      # ============================================================
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  sonar-qg-check:
+    needs:
+      - sonar-scan
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check SonarCloud Quality Gate
+        run: |
+          QG_STATUS=$(curl -s -u "${{ secrets.SONAR_TOKEN }}:" \
+            "https://sonarcloud.io/api/qualitygates/project_status?projectKey=${{ vars.SONAR_PROJECT_KEY }}" \
+            | jq -r '.projectStatus.status')
+          if [ "$QG_STATUS" != "OK" ]; then
+            echo "ERROR: SonarCloud Quality Gate FAILED ($QG_STATUS)"
+            echo "Docker image will NOT be built or pushed to JFrog"
+            exit 1
+          fi
+          echo "SonarCloud Quality Gate PASSED - proceeding to deploy"
+
+  deploy-to-jfrog:
+    needs:
+      - sonar-qg-check
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JFrog CLI
+        uses: jfrog/setup-jfrog-cli@v4
+        env:
+          ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+
+      - name: Configure JFrog CLI
+        run: |
+          jf config add jfrog \
+            --url="${{ env.JFROG_PLATFORM_URL }}" \
+            --user="${{ env.JF_USER }}" \
+            --password="${{ env.JF_PASSWORD }}" \
+            --interactive=false
+
+          jf config use jfrog
+
+      - name: Add Git Info to Build
+        run: |
+          jf rt build-add-git \
+            "${{ env.JF_BUILD_NAME }}" \
+            "${{ env.JF_BUILD_NUMBER }}" \
+            --project="${{ env.JF_PROJECT }}" .
+
+      - name: Docker Login
+        run: |
+          echo "${{ env.JF_PASSWORD }}" | docker login ${{ env.JF_DOCKER_REGISTRY }} \
+            -u "${{ env.JF_USER }}" \
+            --password-stdin
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-buildx-
+
+      - name: Build and Push Backend Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-backend:${{ github.sha }}
+            ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-backend:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      - name: Build and Push Frontend Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-frontend:${{ github.sha }}
+            ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-frontend:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      - name: Move Docker cache
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+      - name: Publish Build Info
+        run: |
+          jf rt build-publish \
+            "${{ env.JF_BUILD_NAME }}" \
+            "${{ env.JF_BUILD_NUMBER }}" \
+            --project="${{ env.JF_PROJECT }}"
+
+  verify-jfrog:
+    needs:
+      - deploy-to-jfrog
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify Docker images in JFrog
+        run: |
+          PLATFORM_URL="${{ env.JFROG_PLATFORM_URL }}"
+          PLATFORM_URL="${PLATFORM_URL%/}"
+
+          echo "=== Verifying backend image ==="
+          BACKEND_HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -u "${{ env.JF_USER }}:${{ env.JF_PASSWORD }}" \
+            "${PLATFORM_URL}/artifactory/api/docker/<JFROG_REPO_KEY>/v2/my-test-project-backend/manifests/latest")
+          if [ "$BACKEND_HTTP_CODE" != "200" ]; then
+            echo "ERROR: Backend Docker image not found in JFrog (HTTP $BACKEND_HTTP_CODE)"
+            exit 1
+          fi
+          echo "Backend image verified: ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-backend:latest"
+
+          echo "=== Verifying frontend image ==="
+          FRONTEND_HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -u "${{ env.JF_USER }}:${{ env.JF_PASSWORD }}" \
+            "${PLATFORM_URL}/artifactory/api/docker/<JFROG_REPO_KEY>/v2/my-test-project-frontend/manifests/latest")
+          if [ "$FRONTEND_HTTP_CODE" != "200" ]; then
+            echo "ERROR: Frontend Docker image not found in JFrog (HTTP $FRONTEND_HTTP_CODE)"
+            exit 1
+          fi
+          echo "Frontend image verified: ${{ env.JF_DOCKER_REGISTRY }}/<JFROG_REPO_KEY>/my-test-project-frontend:latest"
+
+          echo "=== All JFrog artifacts verified ==="
